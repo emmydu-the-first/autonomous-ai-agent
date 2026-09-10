@@ -1,19 +1,20 @@
 import os
 import asyncio
-from http.server import HTTPServer, BaseHTTPRequestHandler
 import threading
+from http.server import HTTPServer, BaseHTTPRequestHandler
 import discord
 from discord.ext import commands
 from discord.ui import Button, View
+
 from research import fetch_daily_demand
 from generator import create_script_and_audio
 
-# --- Dummy Web Server to satisfy Render Free Tier ---
+# --- Dummy Web Server for Render Keep-Alive ---
 class DummyHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(b"Bot is alive!")
+        self.wfile.write(b"Bot status: Active")
 
 def run_dummy_server():
     port = int(os.environ.get("PORT", 10000))
@@ -22,7 +23,7 @@ def run_dummy_server():
 
 threading.Thread(target=run_dummy_server, daemon=True).start()
 
-# --- Discord Bot Logic ---
+# --- Discord Bot Setup ---
 DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN")
 
 intents = discord.Intents.default()
@@ -35,7 +36,7 @@ class ApprovalView(View):
 
     @discord.ui.button(label="✅ Approve & Post", style=discord.ButtonStyle.green)
     async def approve_callback(self, interaction: discord.Interaction, button: Button):
-        await interaction.response.send_message("🚀 **Approved!** Auto-posting via YouTube, Facebook, and TikTok APIs...")
+        await interaction.response.send_message("🚀 **Approved!** Publishing video to platforms...")
 
     @discord.ui.button(label="❌ Reject", style=discord.ButtonStyle.red)
     async def reject_callback(self, interaction: discord.Interaction, button: Button):
@@ -47,14 +48,16 @@ async def on_ready():
 
 @bot.command(name="run")
 async def run_pipeline(ctx):
-    await ctx.send("🔍 **Step 1:** Researching trending demand topics...")
+    await ctx.send("🔍 **Step 1:** Researching trending topics...")
     topic = fetch_daily_demand()
     
-    await ctx.send(f"💡 **Topic Chosen:** {topic}\n⚡ **Step 2:** Generating script & voiceover...")
-    script, audio_file = await create_script_and_audio(topic)
+    await ctx.send(f"💡 **Topic Chosen:** {topic}\n⚡ **Step 2:** Generating script, voiceover, and video...")
+    
+    # Matching variable name here:
+    script, video_path = await create_script_and_audio(topic)
     
     embed = discord.Embed(
-        title="🤖 AI Post Preview",
+        title="🤖 AI Video Post Preview",
         description=f"**Script Generated:**\n\n{script}",
         color=discord.Color.blue()
     )
