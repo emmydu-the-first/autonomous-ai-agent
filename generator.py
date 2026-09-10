@@ -1,57 +1,65 @@
 import os
 import edge_tts
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 from groq import Groq
-
-# Compatible import fallback for MoviePy v1 and v2
 try:
-    from moviepy.editor import AudioFileClip, ColorClip, CompositeVideoClip
+    from moviepy.editor import AudioFileClip, ImageSequenceClip
 except ImportError:
-    from moviepy import AudioFileClip, ColorClip, CompositeVideoClip
+    from moviepy import AudioFileClip, ImageSequenceClip
 
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 groq_client = Groq(api_key=GROQ_API_KEY)
 
-async def create_script_and_audio(topic: str):
-    # 1. Generate Viral Script
-    system_prompt = f"""
-    Write a 20-second viral Short script about: '{topic}'.
-    Format:
-    Hook: Attention grabber
-    Tip: 1 direct actionable tip
-    CTA: "Check the link in the bio!"
-    Keep it under 40 words total.
-    """
+def create_text_frame(text, width=1080, height=1920):
+    """Draws vertical text on a clean frame without needing ImageMagick."""
+    img = Image.new('RGB', (width, height), color=(15, 23, 42))
+    draw = ImageDraw.Draw(img)
     
+    # Simple word wrap logic
+    words = text.split()
+    lines, current_line = [], []
+    for word in words:
+        current_line.append(word)
+        if len(" ".join(current_line)) > 22:
+            current_line.pop()
+            lines.append(" ".join(current_line))
+            current_line = [word]
+    lines.append(" ".join(current_line))
+    
+    # Render centered text lines
+    font = ImageFont.load_default()
+    y = height // 3
+    for line in lines:
+        draw.text((width // 10, y), line, fill=(255, 255, 255), font=font)
+        y += 60
+        
+    return np.array(img)
+
+async def create_script_and_audio(topic: str):
+    # 1. Generate Short Script
+    system_prompt = f"Write a 20-second viral Short script about: '{topic}'. Keep it under 40 words."
     response = groq_client.chat.completions.create(
         model="llama3-8b-8192",
         messages=[{"role": "user", "content": system_prompt}]
     )
     script = response.choices[0].message.content
-    
-    # 2. Synthesize Free Neural Audio
-    audio_path = "voiceover.mp3"
+
+    # 2. Generate TTS Audio
+    audio_file = "voiceover.mp3"
     communicate = edge_tts.Communicate(script, "en-US-ChristopherNeural")
-    await communicate.save(audio_path)
+    await communicate.save(audio_file)
+
+    # 3. Assemble Video
+    audio = AudioFileClip(audio_file)
+    duration = audio.duration
+    fps = 10
     
-    # 3. Assemble Vertical 1080x1920 Video via MoviePy
-    audio_clip = AudioFileClip(audio_path)
-    duration = audio_clip.duration
+    frame = create_text_frame(script)
+    frames = [frame] * int(duration * fps)
     
-    # Background (Dark vertical canvas)
-    bg_clip = ColorClip(size=(1080, 1920), color=(15, 23, 42), duration=duration)
-    
-    # Centered Script Caption
-    txt_clip = TextClip(
-        script, 
-        fontsize=45, 
-        color='white', 
-        size=(900, 1500), 
-        method='caption'
-    ).set_position('center').set_duration(duration)
-    
-    # Merge and Export Video File
-    video = CompositeVideoClip([bg_clip, txt_clip]).set_audio(audio_clip)
+    video = ImageSequenceClip(frames, fps=fps).set_audio(audio)
     video_path = "final_post.mp4"
-    video.write_videofile(video_path, fps=24, codec="libx264")
-    
+    video.write_videofile(video_path, codec="libx264", audio_codec="aac")
+
     return script, video_path
