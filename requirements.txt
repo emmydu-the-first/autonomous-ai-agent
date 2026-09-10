@@ -1,5 +1,5 @@
-discord.py==2.3.2
-groq==0.4.2
-edge-tts==6.1.9
-gnews==0.3.6
-requests==2.31.0
+discord.py
+groq
+edge-tts
+gnews
+requests
