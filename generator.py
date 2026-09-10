@@ -1,7 +1,12 @@
 import os
 import edge_tts
 from groq import Groq
-from moviepy.editor import TextClip, AudioFileClip, ColorClip, CompositeVideoClip
+
+# Compatible import fallback for MoviePy v1 and v2
+try:
+    from moviepy.editor import AudioFileClip, ColorClip, CompositeVideoClip
+except ImportError:
+    from moviepy import AudioFileClip, ColorClip, CompositeVideoClip
 
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 groq_client = Groq(api_key=GROQ_API_KEY)
