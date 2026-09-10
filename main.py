@@ -59,7 +59,7 @@ async def run_pipeline(ctx):
         color=discord.Color.blue()
     )
     
-    file = discord.File(audio_file, filename="voiceover.mp3")
+    file = discord.File(video_path, filename="final_post.mp4")
     await ctx.send(embed=embed, file=file, view=ApprovalView())
 
 if __name__ == "__main__":
