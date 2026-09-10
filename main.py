@@ -1,10 +1,28 @@
 import os
+import asyncio
+from http.server import HTTPServer, BaseHTTPRequestHandler
+import threading
 import discord
 from discord.ext import commands
 from discord.ui import Button, View
 from research import fetch_daily_demand
 from generator import create_script_and_audio
 
+# --- Dummy Web Server to satisfy Render Free Tier ---
+class DummyHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"Bot is alive!")
+
+def run_dummy_server():
+    port = int(os.environ.get("PORT", 10000))
+    server = HTTPServer(("0.0.0.0", port), DummyHandler)
+    server.serve_forever()
+
+threading.Thread(target=run_dummy_server, daemon=True).start()
+
+# --- Discord Bot Logic ---
 DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN")
 
 intents = discord.Intents.default()
@@ -12,7 +30,6 @@ intents.message_content = True
 bot = commands.Bot(command_prefix="!", intents=intents)
 
 class ApprovalView(View):
-    """Creates [Approve] and [Reject] buttons in Discord."""
     def __init__(self):
         super().__init__(timeout=None)
 
