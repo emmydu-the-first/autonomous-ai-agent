@@ -42,7 +42,7 @@ async def create_script_and_audio(topic: str):
     # 1. Generate Script via Groq
     system_prompt = f"Write a concise 20-second viral Short script about: '{topic}'. Keep it under 40 words total."
     response = groq_client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
+        model="llama-3.1-70b-versatile",
         messages=[{"role": "user", "content": system_prompt}]
     )
     script = response.choices[0].message.content
