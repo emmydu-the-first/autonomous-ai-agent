@@ -1,5 +1,6 @@
 import os
 import random
+import urllib.request
 import requests
 import asyncio
 import edge_tts
@@ -7,9 +8,9 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from groq import Groq
 
-# Backward-compatibility workaround for MoviePy 1.0.3 + Pillow 10+
+# Compatibility workaround for MoviePy 1.0.3 + Pillow 10+
 if not hasattr(Image, 'ANTIALIAS'):
-    Image.ANTIALIAS = Image.Resampling.LANCZOS
+    Image.ANTIALIAS = getattr(Image, 'LANCZOS', getattr(Image.Resampling, 'LANCZOS', None))
 
 try:
     from moviepy.editor import AudioFileClip, VideoFileClip, ImageClip, CompositeVideoClip
@@ -20,8 +21,22 @@ GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY")
 groq_client = Groq(api_key=GROQ_API_KEY)
 
+FONT_PATH = "bold_font.ttf"
+
+def ensure_font_exists():
+    """Downloads a bold Google Font locally so text renders large and clear."""
+    if not os.path.exists(FONT_PATH):
+        try:
+            url = "https://github.com/google/fonts/raw/main/ofl/montserrat/Montserrat-ExtraBold.ttf"
+            urllib.request.urlretrieve(url, FONT_PATH)
+            print("Downloaded Montserrat-ExtraBold font successfully.")
+        except Exception as e:
+            print(f"Failed to download custom font: {e}")
+
+ensure_font_exists()
+
 def get_active_groq_model() -> str:
-    """Dynamically fetches active text-generation models from Groq API, ignoring classification models."""
+    """Fetches active text-generation models from Groq API."""
     try:
         models_data = groq_client.models.list()
         ignored_keywords = ["guard", "whisper", "safeguard", "embed", "orpheus", "moderation"]
@@ -39,14 +54,14 @@ def get_active_groq_model() -> str:
             return active_chat_models[0]
             
     except Exception as e:
-        print(f"Failed to dynamically fetch Groq models: {e}")
+        print(f"Failed to fetch Groq models: {e}")
     
     return os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
 
-def fetch_background_video(query="finance motivation dark"):
-    """Fetches a free vertical background video from Pexels API."""
+def fetch_background_video(query="nature dark motion abstract"):
+    """Fetches a free vertical stock background video from Pexels API."""
     if not PEXELS_API_KEY:
-        print("PEXELS_API_KEY missing. Falling back to solid canvas.")
+        print("PEXELS_API_KEY missing in environment variables.")
         return None
         
     headers = {"Authorization": PEXELS_API_KEY}
@@ -62,66 +77,109 @@ def fetch_background_video(query="finance motivation dark"):
                 if file.get("width") and file["width"] <= 1080:
                     return file["link"]
     except Exception as e:
-        print(f"Failed to fetch stock video: {e}")
+        print(f"Failed to fetch stock video from Pexels: {e}")
     return None
 
-def draw_caption_card(text, width=720, height=1280):
-    """Renders formatted text with a dark backing box for legibility."""
+def draw_caption_frame(text_chunk, width=720, height=1280):
+    """Renders large, centered, high-contrast viral short captions."""
     img = Image.new('RGBA', (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     
-    rect_y1, rect_y2 = height // 3, (height // 3) + 320
-    draw.rectangle([40, rect_y1, width - 40, rect_y2], fill=(0, 0, 0, 180))
-    
-    words = text.split()
+    # Load font with fallback
+    try:
+        font = ImageFont.truetype(FONT_PATH, size=52)
+    except Exception:
+        font = ImageFont.load_default()
+
+    words = text_chunk.upper().split()
     lines, current_line = [], []
     for word in words:
         current_line.append(word)
-        if len(" ".join(current_line)) > 16:
+        if len(" ".join(current_line)) > 14:
             current_line.pop()
             lines.append(" ".join(current_line))
             current_line = [word]
     if current_line:
         lines.append(" ".join(current_line))
-        
-    font = ImageFont.load_default()
-    y = rect_y1 + 35
+
+    # Calculate center bounding box
+    line_height = 65
+    total_text_height = len(lines) * line_height
+    start_y = (height - total_text_height) // 2
+
+    # Draw semi-transparent dark backing banner
+    padding = 30
+    draw.rectangle(
+        [30, start_y - padding, width - 30, start_y + total_text_height + padding], 
+        fill=(0, 0, 0, 200)
+    )
+
+    # Render bold text with outlines
+    y = start_y
     for line in lines:
-        draw.text((width // 10 + 2, y + 2), line, fill=(0, 0, 0), font=font)
-        draw.text((width // 10, y), line, fill=(255, 215, 0), font=font)
-        y += 45
-        
+        bbox = draw.textbbox((0, 0), line, font=font)
+        text_w = bbox[2] - bbox[0]
+        x = (width - text_w) // 2
+
+        # Stroke outline (Black border)
+        for dx, dy in [(-3, -3), (3, -3), (-3, 3), (3, 3), (0, 3), (0, -3), (3, 0), (-3, 0)]:
+            draw.text((x + dx, y + dy), line, fill=(0, 0, 0), font=font)
+
+        # Primary Text (Yellow)
+        draw.text((x, y), line, fill=(255, 221, 0), font=font)
+        y += line_height
+
     return img
 
 def render_video_sync(script: str, audio_path: str) -> str:
-    """Synchronously renders the video without invoking MoviePy's broken PIL resize."""
+    """Renders video with dynamic captions and stock background."""
     audio = AudioFileClip(audio_path)
     duration = audio.duration
-    
-    bg_url = fetch_background_video(query="abstract dark motion")
+
+    bg_url = fetch_background_video(query="abstract motion background")
     
     if bg_url:
-        bg_req = requests.get(bg_url, stream=True)
-        with open("bg_temp.mp4", "wb") as f:
-            for chunk in bg_req.iter_content(chunk_size=1024*1024):
-                f.write(chunk)
-                
-        bg_clip = VideoFileClip("bg_temp.mp4").loop(duration=duration)
-    else:
+        try:
+            bg_req = requests.get(bg_url, stream=True)
+            with open("bg_temp.mp4", "wb") as f:
+                for chunk in bg_req.iter_content(chunk_size=1024*1024):
+                    f.write(chunk)
+            bg_clip = VideoFileClip("bg_temp.mp4").loop(duration=duration)
+        except Exception as e:
+            print(f"Failed to load downloaded background: {e}")
+            bg_url = None
+
+    if not bg_url:
+        # Fallback dark background canvas
         img = Image.new('RGB', (720, 1280), color=(15, 23, 42))
         bg_clip = ImageClip(np.array(img)).set_duration(duration)
 
-    caption_img = draw_caption_card(script)
-    caption_clip = ImageClip(np.array(caption_img)).set_duration(duration)
-
-    final_video = CompositeVideoClip([bg_clip, caption_clip], size=(720, 1280)).set_audio(audio)
-    video_path = "final_post.mp4"
+    # Split script into timed caption chunks (3-4 words per popup)
+    words = script.split()
+    chunk_size = 4
+    chunks = [" ".join(words[i:i+chunk_size]) for i in range(0, len(words), chunk_size)]
     
+    chunk_duration = duration / max(len(chunks), 1)
+    caption_clips = []
+
+    for idx, chunk in enumerate(chunks):
+        caption_img = draw_caption_frame(chunk)
+        start_time = idx * chunk_duration
+        c_clip = (
+            ImageClip(np.array(caption_img))
+            .set_start(start_time)
+            .set_duration(chunk_duration)
+        )
+        caption_clips.append(c_clip)
+
+    final_video = CompositeVideoClip([bg_clip] + caption_clips, size=(720, 1280)).set_audio(audio)
+    video_path = "final_post.mp4"
+
     final_video.write_videofile(
-        video_path, 
-        fps=10, 
-        codec="libx264", 
-        audio_codec="aac", 
+        video_path,
+        fps=15,
+        codec="libx264",
+        audio_codec="aac",
         preset="ultrafast",
         threads=1,
         logger=None
@@ -130,14 +188,14 @@ def render_video_sync(script: str, audio_path: str) -> str:
 
 async def create_script_and_audio(topic: str):
     chosen_model = get_active_groq_model()
-    print(f"Selected Groq model for generation: {chosen_model}")
+    print(f"Selected Groq model: {chosen_model}")
 
     system_prompt = (
-        "You are a short-form video scriptwriter. "
-        "Write an engaging 20-second viral Short script about the provided topic. "
-        "Return ONLY the script text to be spoken aloud. Do not include scene directions, numbers, or meta text."
+        "You are a short-form video content creator. "
+        "Write an intense, highly engaging 15-second viral hook and script about the provided topic. "
+        "Return ONLY the spoken words. No scene descriptions or titles."
     )
-    
+
     response = groq_client.chat.completions.create(
         model=chosen_model,
         messages=[
@@ -145,13 +203,13 @@ async def create_script_and_audio(topic: str):
             {"role": "user", "content": f"Topic: {topic}"}
         ],
         temperature=0.7,
-        max_tokens=150
+        max_tokens=100
     )
-    
+
     script = response.choices[0].message.content.strip()
 
     if not script or len(script) < 10:
-        script = f"Here is an interesting insight about {topic}. Stay tuned for more daily updates!"
+        script = f"Did you know this about {topic}? Here is why it matters today."
 
     audio_path = "voiceover.mp3"
     communicate = edge_tts.Communicate(script, "en-US-ChristopherNeural")
