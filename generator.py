@@ -1,16 +1,20 @@
 import os
 import edge_tts
 from groq import Groq
+from moviepy.editor import TextClip, AudioFileClip, ColorClip, CompositeVideoClip
 
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 groq_client = Groq(api_key=GROQ_API_KEY)
 
 async def create_script_and_audio(topic: str):
-    """Generates a viral script and outputs a neural voice MP3."""
+    # 1. Generate Viral Script
     system_prompt = f"""
-    You are an autonomous viral social media strategist.
-    Write a 30-second Short script (under 50 words) about: '{topic}'.
-    Format: Strong Hook -> 1 Actionable Tip -> CTA: "Check the link in the bio to learn more!"
+    Write a 20-second viral Short script about: '{topic}'.
+    Format:
+    Hook: Attention grabber
+    Tip: 1 direct actionable tip
+    CTA: "Check the link in the bio!"
+    Keep it under 40 words total.
     """
     
     response = groq_client.chat.completions.create(
@@ -19,9 +23,30 @@ async def create_script_and_audio(topic: str):
     )
     script = response.choices[0].message.content
     
-    # Generate Free Neural Audio via Edge-TTS
-    audio_file = "voiceover.mp3"
+    # 2. Synthesize Free Neural Audio
+    audio_path = "voiceover.mp3"
     communicate = edge_tts.Communicate(script, "en-US-ChristopherNeural")
-    await communicate.save(audio_file)
+    await communicate.save(audio_path)
     
-    return script, audio_file
+    # 3. Assemble Vertical 1080x1920 Video via MoviePy
+    audio_clip = AudioFileClip(audio_path)
+    duration = audio_clip.duration
+    
+    # Background (Dark vertical canvas)
+    bg_clip = ColorClip(size=(1080, 1920), color=(15, 23, 42), duration=duration)
+    
+    # Centered Script Caption
+    txt_clip = TextClip(
+        script, 
+        fontsize=45, 
+        color='white', 
+        size=(900, 1500), 
+        method='caption'
+    ).set_position('center').set_duration(duration)
+    
+    # Merge and Export Video File
+    video = CompositeVideoClip([bg_clip, txt_clip]).set_audio(audio_clip)
+    video_path = "final_post.mp4"
+    video.write_videofile(video_path, fps=24, codec="libx264")
+    
+    return script, video_path
