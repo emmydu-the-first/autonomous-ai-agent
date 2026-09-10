@@ -8,53 +8,67 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from groq import Groq
 
-# MoviePy imports with fallback
 try:
-    from moviepy.editor import AudioFileClip, ImageSequenceClip
+    from moviepy.editor import AudioFileClip, VideoFileClip, ImageClip, CompositeVideoClip
 except ImportError:
-    from moviepy import AudioFileClip, ImageSequenceClip
+    from moviepy import AudioFileClip, VideoFileClip, ImageClip, CompositeVideoClip
 
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY")
 groq_client = Groq(api_key=GROQ_API_KEY)
 
-FONT_PATH = "bold_font.ttf"
+FONT_PATH = "Montserrat-ExtraBold.ttf"
 
 def ensure_font_exists():
-    """Downloads Montserrat-ExtraBold locally for viral typography."""
+    """Downloads Montserrat ExtraBold for mobile-friendly vertical text."""
     if not os.path.exists(FONT_PATH):
         try:
             url = "https://github.com/google/fonts/raw/main/ofl/montserrat/Montserrat-ExtraBold.ttf"
             urllib.request.urlretrieve(url, FONT_PATH)
+            print("Downloaded Montserrat font successfully.")
         except Exception as e:
             print(f"Failed to download font: {e}")
 
 ensure_font_exists()
 
 def get_active_groq_model() -> str:
-    """Fetches available active LLM models on Groq."""
     try:
         models_data = groq_client.models.list()
         ignored = ["guard", "whisper", "safeguard", "embed", "orpheus", "moderation"]
         active = [m.id for m in models_data.data if getattr(m, 'active', True) and not any(k in m.id.lower() for k in ignored)]
-        
         for m in active:
             if "llama-3.3-70b" in m.lower() or "llama-3.1-8b" in m.lower() or "mixtral" in m.lower():
                 return m
         return active[0] if active else "llama-3.3-70b-versatile"
     except Exception as e:
-        print(f"Groq lookup failed: {e}")
+        print(f"Groq lookup error: {e}")
         return "llama-3.3-70b-versatile"
 
-def draw_caption_frame(text_chunk, frame_idx, width=720, height=1280):
-    """Generates a fast-rendering RGB image frame with vibrant centered captions."""
-    # Create dark gradient background
-    img = Image.new('RGB', (width, height), color=(15, 23, 42))
-    draw = ImageDraw.Draw(img)
-    
-    # Load Font
+def fetch_background_video(query="abstract dark motion"):
+    """Fetches a free portrait stock video from Pexels."""
+    if not PEXELS_API_KEY:
+        return None
+    headers = {"Authorization": PEXELS_API_KEY}
+    url = f"https://api.pexels.com/videos/search?query={query}&orientation=portrait&per_page=15"
     try:
-        font = ImageFont.truetype(FONT_PATH, size=48)
+        res = requests.get(url, headers=headers, timeout=5).json()
+        videos = res.get("videos", [])
+        if videos:
+            selected = random.choice(videos)
+            for file in selected.get("video_files", []):
+                if file.get("width") and file["width"] <= 1080:
+                    return file["link"]
+    except Exception as e:
+        print(f"Pexels fetch failed: {e}")
+    return None
+
+def create_caption_overlay(text_chunk, width=720, height=1280):
+    """Generates horizontal, high-contrast yellow captions centered on a transparent canvas."""
+    img = Image.new('RGBA', (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
+    try:
+        font = ImageFont.truetype(FONT_PATH, size=44)
     except Exception:
         font = ImageFont.load_default()
 
@@ -62,21 +76,20 @@ def draw_caption_frame(text_chunk, frame_idx, width=720, height=1280):
     lines, current_line = [], []
     for word in words:
         current_line.append(word)
-        if len(" ".join(current_line)) > 14:
+        if len(" ".join(current_line)) > 12:
             current_line.pop()
             lines.append(" ".join(current_line))
             current_line = [word]
     if current_line:
         lines.append(" ".join(current_line))
 
-    # Center placement
-    line_height = 60
-    total_height = len(lines) * line_height
-    start_y = (height - total_height) // 2
+    line_height = 55
+    total_text_height = len(lines) * line_height
+    start_y = (height - total_text_height) // 2
 
-    # Draw backing box
-    padding = 25
-    draw.rectangle([30, start_y - padding, width - 30, start_y + total_height + padding], fill=(0, 0, 0))
+    # Dark background pill behind captions
+    padding = 20
+    draw.rectangle([40, start_y - padding, width - 40, start_y + total_text_height + padding], fill=(0, 0, 0, 180))
 
     y = start_y
     for line in lines:
@@ -84,46 +97,61 @@ def draw_caption_frame(text_chunk, frame_idx, width=720, height=1280):
         text_w = bbox[2] - bbox[0]
         x = (width - text_w) // 2
 
-        # Stroke border
-        for dx, dy in [(-2, -2), (2, -2), (-2, 2), (2, 2)]:
+        # Black stroke
+        for dx, dy in [(-2, -2), (2, -2), (-2, 2), (2, 2), (0, 2), (0, -2)]:
             draw.text((x + dx, y + dy), line, fill=(0, 0, 0), font=font)
 
-        # High-contrast vibrant text color
+        # Main Yellow Text
         draw.text((x, y), line, fill=(255, 221, 0), font=font)
         y += line_height
 
     return np.array(img)
 
 def render_video_sync(script: str, audio_path: str) -> str:
-    """Fast sequence-based rendering that runs smoothly on Render free tier."""
     audio = AudioFileClip(audio_path)
     duration = audio.duration
-    fps = 8
-    total_frames = int(duration * fps)
 
-    # Divide script into timed word chunks
+    bg_url = fetch_background_video(query="nature dark motion")
+    
+    if bg_url:
+        try:
+            bg_req = requests.get(bg_url, stream=True)
+            with open("bg_temp.mp4", "wb") as f:
+                for chunk in bg_req.iter_content(chunk_size=1024*1024):
+                    f.write(chunk)
+            bg_clip = VideoFileClip("bg_temp.mp4").loop(duration=duration)
+        except Exception:
+            bg_url = None
+
+    if not bg_url:
+        img = Image.new('RGB', (720, 1280), color=(15, 23, 42))
+        bg_clip = ImageClip(np.array(img)).set_duration(duration)
+
+    # Word-chunked animated overlays
     words = script.split()
-    chunk_size = 4
+    chunk_size = 3
     chunks = [" ".join(words[i:i+chunk_size]) for i in range(0, len(words), chunk_size)]
     if not chunks:
         chunks = [script]
 
-    frames = []
-    for f_idx in range(total_frames):
-        # Determine current active caption chunk
-        progress = f_idx / total_frames
-        chunk_idx = min(int(progress * len(chunks)), len(chunks) - 1)
-        
-        # Draw frame
-        frame_array = draw_caption_frame(chunks[chunk_idx], f_idx)
-        frames.append(frame_array)
+    chunk_duration = duration / len(chunks)
+    caption_clips = []
 
-    video = ImageSequenceClip(frames, fps=fps).set_audio(audio)
+    for idx, chunk in enumerate(chunks):
+        caption_arr = create_caption_overlay(chunk)
+        c_clip = (
+            ImageClip(caption_arr)
+            .set_start(idx * chunk_duration)
+            .set_duration(chunk_duration)
+        )
+        caption_clips.append(c_clip)
+
+    final_video = CompositeVideoClip([bg_clip] + caption_clips, size=(720, 1280)).set_audio(audio)
     video_path = "final_post.mp4"
 
-    video.write_videofile(
+    final_video.write_videofile(
         video_path,
-        fps=fps,
+        fps=12,
         codec="libx264",
         audio_codec="aac",
         preset="ultrafast",
@@ -137,9 +165,9 @@ async def create_script_and_audio(topic: str):
     print(f"Selected Groq model: {chosen_model}")
 
     system_prompt = (
-        "You are a short-form viral video writer. "
-        "Write an engaging 15-second viral Short script about the provided topic. "
-        "Return ONLY the spoken words. No meta text."
+        "You are a viral short-form video scriptwriter. "
+        "Write a punchy, high-retention 15-second Short script about the given topic. "
+        "Return ONLY the spoken text."
     )
 
     response = groq_client.chat.completions.create(
@@ -155,7 +183,7 @@ async def create_script_and_audio(topic: str):
     script = response.choices[0].message.content.strip()
 
     if not script or len(script) < 10:
-        script = f"Here is what you need to know about {topic} today."
+        script = f"Here is an important detail about {topic} you should know."
 
     audio_path = "voiceover.mp3"
     communicate = edge_tts.Communicate(script, "en-US-ChristopherNeural")
