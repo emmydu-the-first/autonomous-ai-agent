@@ -7,7 +7,10 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from groq import Groq
 
-# Compatibility layer for MoviePy v1 and v2
+# Backward-compatibility workaround for MoviePy 1.0.3 + Pillow 10+
+if not hasattr(Image, 'ANTIALIAS'):
+    Image.ANTIALIAS = Image.Resampling.LANCZOS
+
 try:
     from moviepy.editor import AudioFileClip, VideoFileClip, ImageClip, CompositeVideoClip
 except ImportError:
@@ -18,7 +21,7 @@ PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY")
 groq_client = Groq(api_key=GROQ_API_KEY)
 
 def get_active_groq_model() -> str:
-    """Dynamically fetches active text-generation models from Groq API, ignoring guardrail/classification models."""
+    """Dynamically fetches active text-generation models from Groq API, ignoring classification models."""
     try:
         models_data = groq_client.models.list()
         ignored_keywords = ["guard", "whisper", "safeguard", "embed", "orpheus", "moderation"]
@@ -40,10 +43,10 @@ def get_active_groq_model() -> str:
     
     return os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
 
-def fetch_background_video(query="abstract luxury business"):
+def fetch_background_video(query="finance motivation dark"):
     """Fetches a free vertical background video from Pexels API."""
     if not PEXELS_API_KEY:
-        print("PEXELS_API_KEY not found in environment variables. Falling back to color background.")
+        print("PEXELS_API_KEY missing. Falling back to solid canvas.")
         return None
         
     headers = {"Authorization": PEXELS_API_KEY}
@@ -59,7 +62,7 @@ def fetch_background_video(query="abstract luxury business"):
                 if file.get("width") and file["width"] <= 1080:
                     return file["link"]
     except Exception as e:
-        print(f"Failed to fetch stock video from Pexels: {e}")
+        print(f"Failed to fetch stock video: {e}")
     return None
 
 def draw_caption_card(text, width=720, height=1280):
@@ -67,11 +70,9 @@ def draw_caption_card(text, width=720, height=1280):
     img = Image.new('RGBA', (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
     
-    # Semi-transparent dark background card
     rect_y1, rect_y2 = height // 3, (height // 3) + 320
     draw.rectangle([40, rect_y1, width - 40, rect_y2], fill=(0, 0, 0, 180))
     
-    # Text wrapping
     words = text.split()
     lines, current_line = [], []
     for word in words:
@@ -86,7 +87,6 @@ def draw_caption_card(text, width=720, height=1280):
     font = ImageFont.load_default()
     y = rect_y1 + 35
     for line in lines:
-        # Subtle shadow + yellow primary text
         draw.text((width // 10 + 2, y + 2), line, fill=(0, 0, 0), font=font)
         draw.text((width // 10, y), line, fill=(255, 215, 0), font=font)
         y += 45
@@ -94,11 +94,11 @@ def draw_caption_card(text, width=720, height=1280):
     return img
 
 def render_video_sync(script: str, audio_path: str) -> str:
-    """Synchronously renders the background video and audio overlay."""
+    """Synchronously renders the video without invoking MoviePy's broken PIL resize."""
     audio = AudioFileClip(audio_path)
     duration = audio.duration
     
-    bg_url = fetch_background_video(query="finance motivation dark")
+    bg_url = fetch_background_video(query="abstract dark motion")
     
     if bg_url:
         bg_req = requests.get(bg_url, stream=True)
@@ -106,7 +106,7 @@ def render_video_sync(script: str, audio_path: str) -> str:
             for chunk in bg_req.iter_content(chunk_size=1024*1024):
                 f.write(chunk)
                 
-        bg_clip = VideoFileClip("bg_temp.mp4").resize(newsize=(720, 1280)).loop(duration=duration)
+        bg_clip = VideoFileClip("bg_temp.mp4").loop(duration=duration)
     else:
         img = Image.new('RGB', (720, 1280), color=(15, 23, 42))
         bg_clip = ImageClip(np.array(img)).set_duration(duration)
@@ -114,12 +114,12 @@ def render_video_sync(script: str, audio_path: str) -> str:
     caption_img = draw_caption_card(script)
     caption_clip = ImageClip(np.array(caption_img)).set_duration(duration)
 
-    final_video = CompositeVideoClip([bg_clip, caption_clip]).set_audio(audio)
+    final_video = CompositeVideoClip([bg_clip, caption_clip], size=(720, 1280)).set_audio(audio)
     video_path = "final_post.mp4"
     
     final_video.write_videofile(
         video_path, 
-        fps=12, 
+        fps=10, 
         codec="libx264", 
         audio_codec="aac", 
         preset="ultrafast",
@@ -129,7 +129,6 @@ def render_video_sync(script: str, audio_path: str) -> str:
     return video_path
 
 async def create_script_and_audio(topic: str):
-    """Main pipeline call required by main.py"""
     chosen_model = get_active_groq_model()
     print(f"Selected Groq model for generation: {chosen_model}")
 
