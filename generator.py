@@ -12,12 +12,21 @@ except ImportError:
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 groq_client = Groq(api_key=GROQ_API_KEY)
 
+# Priority model list (Primary from Env Var, then active production fallbacks)
+PRIMARY_MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
+FALLBACK_MODELS = [
+    PRIMARY_MODEL,
+    "llama-3.3-70b-specdec",
+    "llama3-70b-8192",
+    "mixtral-8x7b-32768",
+    "gemma2-9b-it"
+]
+
 def create_text_frame(text, width=1080, height=1920):
     """Generates video frame image natively without needing ImageMagick."""
     img = Image.new('RGB', (width, height), color=(15, 23, 42))
     draw = ImageDraw.Draw(img)
     
-    # Word wrapping for vertical mobile view
     words = text.split()
     lines, current_line = [], []
     for word in words:
@@ -29,7 +38,6 @@ def create_text_frame(text, width=1080, height=1920):
     if current_line:
         lines.append(" ".join(current_line))
     
-    # Render centered text
     font = ImageFont.load_default()
     y = height // 3
     for line in lines:
@@ -38,14 +46,32 @@ def create_text_frame(text, width=1080, height=1920):
         
     return np.array(img)
 
+def query_groq_with_fallback(system_prompt: str) -> str:
+    """Attempts generation across listed models to prevent decommissioning crashes."""
+    last_exception = None
+    
+    # Remove duplicates while preserving order
+    seen = set()
+    models_to_try = [m for m in FALLBACK_MODELS if not (m in seen or seen.add(m))]
+
+    for model_name in models_to_try:
+        try:
+            print(f"Attempting script generation with model: {model_name}")
+            response = groq_client.chat.completions.create(
+                model=model_name,
+                messages=[{"role": "user", "content": system_prompt}]
+            )
+            return response.choices[0].message.content
+        except Exception as e:
+            print(f"Model '{model_name}' failed: {e}. Trying fallback...")
+            last_exception = e
+
+    raise RuntimeError(f"All Groq model attempts failed. Last error: {last_exception}")
+
 async def create_script_and_audio(topic: str):
-    # 1. Generate Script via Groq
+    # 1. Generate Script via Groq with Fallback Protection
     system_prompt = f"Write a concise 20-second viral Short script about: '{topic}'. Keep it under 40 words total."
-    response = groq_client.chat.completions.create(
-        model="llama-3.1-70b-versatile",
-        messages=[{"role": "user", "content": system_prompt}]
-    )
-    script = response.choices[0].message.content
+    script = query_groq_with_fallback(system_prompt)
 
     # 2. Generate Voiceover via Edge-TTS
     audio_path = "voiceover.mp3"
