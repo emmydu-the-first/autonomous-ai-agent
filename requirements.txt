@@ -3,3 +3,4 @@ groq
 edge-tts
 gnews
 requests
+moviepy
