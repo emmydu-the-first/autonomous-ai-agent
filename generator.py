@@ -14,24 +14,32 @@ GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 groq_client = Groq(api_key=GROQ_API_KEY)
 
 def get_active_groq_model() -> str:
-    """Dynamically fetches currently active models from Groq API to avoid hardcoded deprecations."""
+    """Dynamically fetches active text-generation models from Groq API, ignoring classification models."""
     try:
         models_data = groq_client.models.list()
-        active_models = [m.id for m in models_data.data if getattr(m, 'active', True)]
-        print(f"Discovered active Groq models: {active_models}")
         
-        # Prefer llama or mixtral models if available
-        for m in active_models:
-            if "llama" in m.lower() or "mixtral" in m.lower():
+        # Exclude audio, whisper, prompt-guard, safeguard, or moderation models
+        ignored_keywords = ["guard", "whisper", "safeguard", "embed", "orpheus", "moderation"]
+        
+        active_chat_models = [
+            m.id for m in models_data.data 
+            if getattr(m, 'active', True) and not any(k in m.id.lower() for k in ignored_keywords)
+        ]
+        
+        print(f"Discovered active chat models: {active_chat_models}")
+        
+        # Priority check for general generation models
+        for m in active_chat_models:
+            if "llama-3.3-70b" in m.lower() or "llama-3.1-8b" in m.lower() or "mixtral" in m.lower():
                 return m
         
-        # Fallback to the first active model available
-        if active_models:
-            return active_models[0]
+        if active_chat_models:
+            return active_chat_models[0]
+            
     except Exception as e:
         print(f"Failed to dynamically fetch Groq models: {e}")
     
-    # Emergency fallback string
+    # Safe fallback default
     return os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
 
 def create_text_frame(text, width=720, height=1280):
@@ -81,7 +89,7 @@ def render_video_sync(script: str, audio_path: str) -> str:
     return video_path
 
 async def create_script_and_audio(topic: str):
-    # 1. Dynamically identify an active model
+    # 1. Dynamically identify an active chat model
     chosen_model = get_active_groq_model()
     print(f"Selected Groq model for generation: {chosen_model}")
 
@@ -104,7 +112,6 @@ async def create_script_and_audio(topic: str):
     
     script = response.choices[0].message.content.strip()
 
-    # Fallback check
     if not script or len(script) < 10:
         script = f"Here is an interesting insight about {topic}. Stay tuned for more daily updates!"
 
