@@ -3,6 +3,7 @@ import edge_tts
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from groq import Groq
+
 try:
     from moviepy.editor import AudioFileClip, ImageSequenceClip
 except ImportError:
@@ -12,22 +13,23 @@ GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 groq_client = Groq(api_key=GROQ_API_KEY)
 
 def create_text_frame(text, width=1080, height=1920):
-    """Draws vertical text on a clean frame without needing ImageMagick."""
+    """Generates video frame image natively without needing ImageMagick."""
     img = Image.new('RGB', (width, height), color=(15, 23, 42))
     draw = ImageDraw.Draw(img)
     
-    # Simple word wrap logic
+    # Word wrapping for vertical mobile view
     words = text.split()
     lines, current_line = [], []
     for word in words:
         current_line.append(word)
-        if len(" ".join(current_line)) > 22:
+        if len(" ".join(current_line)) > 20:
             current_line.pop()
             lines.append(" ".join(current_line))
             current_line = [word]
-    lines.append(" ".join(current_line))
+    if current_line:
+        lines.append(" ".join(current_line))
     
-    # Render centered text lines
+    # Render centered text
     font = ImageFont.load_default()
     y = height // 3
     for line in lines:
@@ -37,21 +39,21 @@ def create_text_frame(text, width=1080, height=1920):
     return np.array(img)
 
 async def create_script_and_audio(topic: str):
-    # 1. Generate Short Script
-    system_prompt = f"Write a 20-second viral Short script about: '{topic}'. Keep it under 40 words."
+    # 1. Generate Script via Groq
+    system_prompt = f"Write a concise 20-second viral Short script about: '{topic}'. Keep it under 40 words total."
     response = groq_client.chat.completions.create(
-        model="llama-3.1-8b-instant",
+        model="llama3-70b-8192",
         messages=[{"role": "user", "content": system_prompt}]
     )
     script = response.choices[0].message.content
 
-    # 2. Generate TTS Audio
-    audio_file = "voiceover.mp3"
+    # 2. Generate Voiceover via Edge-TTS
+    audio_path = "voiceover.mp3"
     communicate = edge_tts.Communicate(script, "en-US-ChristopherNeural")
-    await communicate.save(audio_file)
+    await communicate.save(audio_path)
 
-    # 3. Assemble Video
-    audio = AudioFileClip(audio_file)
+    # 3. Create MP4 Video File via MoviePy & PIL
+    audio = AudioFileClip(audio_path)
     duration = audio.duration
     fps = 10
     
