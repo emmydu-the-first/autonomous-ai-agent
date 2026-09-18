@@ -25,6 +25,30 @@ def ensure_font_exists():
 
 ensure_font_exists()
 
+def get_active_groq_model() -> str:
+    """Fetches valid text generation models directly from your Groq account."""
+    try:
+        models_data = groq_client.models.list()
+        ignored = ["guard", "whisper", "safeguard", "embed", "orpheus", "moderation"]
+        
+        active_models = [
+            m.id for m in models_data.data 
+            if getattr(m, 'active', True) and not any(k in m.id.lower() for k in ignored)
+        ]
+        
+        # Check active models in priority order
+        for preferred in ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "llama3-70b-8192", "mixtral-8x7b-32768"]:
+            if preferred in active_models:
+                return preferred
+                
+        if active_models:
+            return active_models[0]
+            
+    except Exception as e:
+        print(f"Failed to fetch Groq models dynamically: {e}")
+        
+    return "llama-3.1-8b-instant"
+
 def fetch_background_video(topic: str):
     """Fetches a free vertical stock background video from Pexels based on topic keywords."""
     if not PEXELS_API_KEY:
@@ -133,8 +157,8 @@ def render_video_sync(script: str, audio_path: str, topic: str) -> str:
 
 async def create_script_and_audio(topic: str):
     """Generates script via Groq, voiceover via edge-tts, and renders video via FFmpeg."""
-    # Directly set flagship model to avoid lookup errors
-    model_name = "llama-3.3-70b-versatile"
+    chosen_model = get_active_groq_model()
+    print(f"Selected Groq model: {chosen_model}")
 
     clean_topic = topic.split("-")[0].strip()[:150]
 
@@ -145,7 +169,7 @@ async def create_script_and_audio(topic: str):
     )
 
     response = groq_client.chat.completions.create(
-        model=model_name,
+        model=chosen_model,
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"Topic: {clean_topic}"}
